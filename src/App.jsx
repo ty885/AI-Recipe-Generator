@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChefHat, Plus, X, Loader2, ShoppingCart, Sparkles, Moon, Sun, Salad, Drumstick, Wheat, Milk } from 'lucide-react';
+import { ChefHat, Plus, X, Loader2, ShoppingCart, Sparkles, Moon, Sun, Salad, Drumstick, Wheat, Milk, ArrowLeft } from 'lucide-react';
 import './App.css';
 
 const API_KEY = import.meta.env.VITE_OPENAI_API_KEY;
@@ -13,7 +13,11 @@ export default function RecipeGenerator() {
   const [groceryList, setGroceryList] = useState([]);
   const [showGroceryList, setShowGroceryList] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
-  const [dietaryFilters, setDietaryFilters] = useState([]); // Array to hold multiple filters
+  const [dietaryFilters, setDietaryFilters] = useState([]);
+  const [selectedRecipe, setSelectedRecipe] = useState(null);
+  const [singleRecipeGroceryList, setSingleRecipeGroceryList] = useState([]);
+  const [showSingleGroceryList, setShowSingleGroceryList] = useState(false);
+  const [loadingSingleGrocery, setLoadingSingleGrocery] = useState(false);
 
   const addIngredient = () => {
     if (currentIngredient.trim() && !ingredients.includes(currentIngredient.trim())) {
@@ -48,6 +52,7 @@ export default function RecipeGenerator() {
     setLoading(true);
     setError('');
     setRecipes([]);
+    setSelectedRecipe(null);
 
     try {
       let dietaryInstructions = '';
@@ -222,6 +227,78 @@ Use categories like: Produce, Meat & Seafood, Dairy & Eggs, Pantry Staples, Spic
     }
   };
 
+  const generateSingleRecipeGroceryList = async (recipe) => {
+    if (!API_KEY) {
+      setError('API key not found. Please check your .env file.');
+      return;
+    }
+
+    setLoadingSingleGrocery(true);
+    setError('');
+
+    try {
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${API_KEY}`
+        },
+        body: JSON.stringify({
+          model: 'gpt-3.5-turbo',
+          messages: [
+            {
+              role: 'system',
+              content: 'You are a grocery list assistant. Organize ingredients by store category in JSON format.'
+            },
+            {
+              role: 'user',
+              content: `Create a grocery shopping list from these ingredients: ${recipe.ingredients.join(', ')}. 
+
+Organize by store category. Return ONLY valid JSON (no markdown, no backticks):
+{
+  "categories": [
+    {
+      "name": "Produce",
+      "items": ["2 lbs tomatoes", "1 onion"]
+    }
+  ]
+}
+
+Use categories like: Produce, Meat & Seafood, Dairy & Eggs, Pantry Staples, Spices & Seasonings, Bakery, Frozen, Other.`
+            }
+          ],
+          temperature: 0.5,
+          max_tokens: 1000
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to generate grocery list');
+      }
+
+      const data = await response.json();
+      const content = data.choices[0].message.content;
+      
+      let cleanContent = content.trim();
+      cleanContent = cleanContent.replace(/```json\n?/g, '').replace(/```\n?/g, '');
+      
+      const jsonMatch = cleanContent.match(/\{[\s\S]*\}/);
+      
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        setSingleRecipeGroceryList(parsed.categories || []);
+        setShowSingleGroceryList(true);
+      } else {
+        throw new Error('Invalid grocery list format');
+      }
+    } catch (err) {
+      setError('Failed to generate grocery list for this recipe.');
+      console.error('Error:', err);
+    } finally {
+      setLoadingSingleGrocery(false);
+    }
+  };
+
   const getFilterLabel = () => {
     if (dietaryFilters.length === 0) return '';
     
@@ -234,6 +311,112 @@ Use categories like: Produce, Meat & Seafood, Dairy & Eggs, Pantry Staples, Spic
     return ` (${labels.join(' + ')})`;
   };
 
+  // If a recipe is selected, show the detailed view
+  if (selectedRecipe) {
+    return (
+      <div className={`app-container ${darkMode ? 'dark-mode' : ''}`}>
+        <div className="content-wrapper">
+          {/* Back Button */}
+          <button 
+            onClick={() => {
+              setSelectedRecipe(null);
+              setShowSingleGroceryList(false);
+              setSingleRecipeGroceryList([]);
+            }}
+            className="back-button"
+          >
+            <ArrowLeft size={20} />
+            <span>Back to Recipes</span>
+          </button>
+
+          {/* Recipe Detail Card */}
+          <div className="recipe-detail-card">
+            <div className="recipe-detail-header">
+              <h1 className="recipe-detail-title">{selectedRecipe.name}</h1>
+              <p className="recipe-detail-description">{selectedRecipe.description}</p>
+              
+              <div className="recipe-detail-meta">
+                <span>⏱️ Prep: {selectedRecipe.prepTime}</span>
+                <span>🔥 Cook: {selectedRecipe.cookTime}</span>
+                <span>🍽️ Servings: {selectedRecipe.servings}</span>
+              </div>
+            </div>
+
+            <div className="recipe-detail-body">
+              {/* Ingredients Section */}
+              <div className="recipe-detail-section">
+                <h2 className="recipe-detail-subtitle">Ingredients</h2>
+                <ul className="recipe-detail-list">
+                  {selectedRecipe.ingredients.map((ing, idx) => (
+                    <li key={idx} className="recipe-detail-list-item">
+                      <span className="bullet-point">•</span>
+                      <span>{ing}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Instructions Section */}
+              <div className="recipe-detail-section">
+                <h2 className="recipe-detail-subtitle">Instructions</h2>
+                <ol className="recipe-detail-instructions">
+                  {selectedRecipe.instructions.map((step, idx) => (
+                    <li key={idx} className="recipe-detail-instruction-item">
+                      <span className="step-number">{idx + 1}.</span>
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+
+              {/* Generate Grocery List Button */}
+              <button
+                onClick={() => generateSingleRecipeGroceryList(selectedRecipe)}
+                disabled={loadingSingleGrocery}
+                className="single-grocery-button"
+              >
+                {loadingSingleGrocery ? (
+                  <>
+                    <Loader2 size={20} className="spinner" />
+                    <span>Generating...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShoppingCart size={20} />
+                    <span>Generate Grocery List</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Single Recipe Grocery List */}
+          {showSingleGroceryList && (
+            <div className="grocery-list-section">
+              <h2 className="grocery-list-title">🛒 Shopping List for {selectedRecipe.name}</h2>
+              <div className="grocery-categories">
+                {singleRecipeGroceryList.map((category, idx) => (
+                  <div key={idx} className="grocery-category-inline">
+                    <h3 className="category-title-inline">{category.name}</h3>
+                    <ul className="category-items-inline">
+                      {category.items.map((item, itemIdx) => (
+                        <li key={itemIdx} className="grocery-item-inline">
+                          <span className="bullet"></span>
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Main Recipe Generator View
   return (
     <div className={`app-container ${darkMode ? 'dark-mode' : ''}`}>
       <div className="content-wrapper">
@@ -359,7 +542,7 @@ Use categories like: Produce, Meat & Seafood, Dairy & Eggs, Pantry Staples, Spic
                 className="grocery-button"
               >
                 <ShoppingCart size={20} />
-                <span>Grocery List</span>
+                <span>All Recipes Grocery List</span>
               </button>
             )}
           </div>
@@ -376,7 +559,7 @@ Use categories like: Produce, Meat & Seafood, Dairy & Eggs, Pantry Staples, Spic
           <div className="modal-overlay">
             <div className="modal-content">
               <div className="modal-header">
-                <h2 className="modal-title">🛒 Shopping List</h2>
+                <h2 className="modal-title">🛒 Shopping List (All Recipes)</h2>
                 <button
                   onClick={() => setShowGroceryList(false)}
                   className="close-button"
@@ -408,12 +591,17 @@ Use categories like: Produce, Meat & Seafood, Dairy & Eggs, Pantry Staples, Spic
             <h2 className="recipes-title">
               Your AI-Generated Recipes ✨{getFilterLabel()}
             </h2>
+            <p className="recipes-subtitle">Click on any recipe to view full details</p>
           </div>
         )}
         
         <div className="recipes-grid">
           {recipes.map((recipe, index) => (
-            <div key={index} className="recipe-card">
+            <div 
+              key={index} 
+              className="recipe-card clickable"
+              onClick={() => setSelectedRecipe(recipe)}
+            >
               <div className="recipe-header">
                 <h3 className="recipe-name">{recipe.name}</h3>
                 <p className="recipe-description">{recipe.description}</p>
@@ -429,31 +617,20 @@ Use categories like: Produce, Meat & Seafood, Dairy & Eggs, Pantry Staples, Spic
                 <div className="recipe-section">
                   <h4 className="recipe-subtitle">Ingredients:</h4>
                   <ul className="recipe-list">
-                    {recipe.ingredients.slice(0, 6).map((ing, idx) => (
+                    {recipe.ingredients.slice(0, 3).map((ing, idx) => (
                       <li key={idx} className="recipe-list-item">
                         <span className="bullet-point">•</span>
                         <span>{ing}</span>
                       </li>
                     ))}
-                    {recipe.ingredients.length > 6 && (
-                      <li className="more-items">+ {recipe.ingredients.length - 6} more...</li>
+                    {recipe.ingredients.length > 3 && (
+                      <li className="more-items">+ {recipe.ingredients.length - 3} more...</li>
                     )}
                   </ul>
                 </div>
 
-                <div className="recipe-section">
-                  <h4 className="recipe-subtitle">Instructions:</h4>
-                  <ol className="recipe-instructions">
-                    {recipe.instructions.slice(0, 3).map((step, idx) => (
-                      <li key={idx} className="instruction-item">
-                        <span className="step-number">{idx + 1}.</span>
-                        <span>{step}</span>
-                      </li>
-                    ))}
-                    {recipe.instructions.length > 3 && (
-                      <li className="more-items">+ {recipe.instructions.length - 3} more steps...</li>
-                    )}
-                  </ol>
+                <div className="click-to-view">
+                  <span>👆 Click to view full recipe</span>
                 </div>
               </div>
             </div>
